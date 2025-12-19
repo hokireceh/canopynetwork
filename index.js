@@ -1,0 +1,253 @@
+const axios = require('axios');
+const { Webhook } = require('discord.js');
+const schedule = require('node-schedule');
+const fs = require('fs').promises;
+require('dotenv').config();
+
+const KONFIGURASI = {
+  userId: process.env.USER_ID,
+  sessionToken: process.env.SESSION_TOKEN,
+  discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
+  baseUrl: 'https://rewards.canopynetwork.org',
+  jadwalWaktu: process.env.JADWAL_WAKTU || '0 0 * * *',
+  zonaWaktu: process.env.ZONA_WAKTU || 'Asia/Jakarta'
+};
+
+function validateConfig() {
+  const required = ['USER_ID', 'SESSION_TOKEN', 'DISCORD_WEBHOOK_URL'];
+  const missing = required.filter(key => !process.env[key]);
+  if (missing.length > 0) {
+    console.error(`❌ Missing: ${missing.join(', ')}`);
+    console.error('📋 Diperlukan: USER_ID, SESSION_TOKEN, DISCORD_WEBHOOK_URL');
+    process.exit(1);
+  }
+}
+validateConfig();
+
+class PencatatDiscord {
+  constructor(urlWebhook) {
+    try {
+      this.webhook = new Webhook({ url: urlWebhook });
+      this.active = true;
+    } catch (e) {
+      this.active = false;
+      console.warn('⚠️ Discord invalid');
+    }
+    this.warna = { sukses: 0x00FF00, error: 0xFF0000, peringatan: 0xFFFF00, info: 0x0099FF };
+  }
+
+  async kirimLog(level, judul, deskripsi) {
+    const waktu = new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', hour12: false });
+    const embed = {
+      color: this.warna[level] || this.warna.info,
+      title: `${this.getEmoji(level)} ${judul}`,
+      description: `${waktu}\n${deskripsi}`,
+      timestamp: new Date()
+    };
+    try {
+      if (this.active) await this.webhook.send({ embeds: [embed] });
+      console.log(`[${level.toUpperCase()}] ${judul}: ${deskripsi}`);
+    } catch (error) {
+      console.error('Discord:', error.message);
+    }
+  }
+
+  getEmoji(level) {
+    const emoji = { sukses: '✅', error: '❌', peringatan: '⚠️', info: 'ℹ️' };
+    return emoji[level] || '📝';
+  }
+}
+
+class KlientCanopy {
+  constructor(konfig) {
+    this.konfig = konfig;
+    this.pencatat = new PencatatDiscord(konfig.discordWebhookUrl);
+    this.userId = konfig.userId;
+  }
+
+  getHeaders() {
+    return {
+      'Accept': 'text/x-component, application/json',
+      'Content-Type': 'text/plain;charset=UTF-8',
+      'User-Agent': 'Mozilla/5.0',
+      'Origin': this.konfig.baseUrl,
+      'Referer': `${this.konfig.baseUrl}/`,
+      'Cookie': `__Secure-authjs.session-token=${this.konfig.sessionToken}`
+    };
+  }
+
+  async cekSession() {
+    console.log('📝 Checking session...');
+    try {
+      const response = await axios.get(`${this.konfig.baseUrl}/api/auth/session`, {
+        headers: {
+          'Accept': 'application/json',
+          'Cookie': `__Secure-authjs.session-token=${this.konfig.sessionToken}`
+        },
+        validateStatus: () => true
+      });
+      
+      if (response.status === 200 && response.data?.user?.id) {
+        console.log(`✅ Session valid: ${response.data.user.id}`);
+        await this.pencatat.kirimLog('sukses', 'Session', 'Valid');
+        return true;
+      } else {
+        console.log(`❌ Session invalid: ${response.status}`);
+        await this.pencatat.kirimLog('error', 'Session', 'Invalid or expired');
+        return false;
+      }
+    } catch (error) {
+      console.log(`❌ Session error: ${error.message}`);
+      await this.pencatat.kirimLog('error', 'Session', error.message);
+      return false;
+    }
+  }
+
+  async dapatkanProfilUser() {
+    await this.pencatat.kirimLog('info', 'Profil', 'Loading...');
+    try {
+      const response = await axios.post(`${this.konfig.baseUrl}/`, 
+        JSON.stringify(["d6ecdaab-53a5-4b32-a937-57d3586d1730", { userId: this.userId }]),
+        { headers: this.getHeaders(), validateStatus: () => true }
+      );
+      
+      console.log(`📥 Profil: ${response.status}`);
+      await this.pencatat.kirimLog('sukses', 'Profil', 'OK');
+      return response.data;
+    } catch (error) {
+      await this.pencatat.kirimLog('error', 'Profil', error.message);
+      throw error;
+    }
+  }
+
+  async klaimTask() {
+    await this.pencatat.kirimLog('info', 'Klaim', 'Daily task...');
+    await new Promise(r => setTimeout(r, 1500));
+    
+    try {
+      const response = await axios.post(`${this.konfig.baseUrl}/`, 
+        JSON.stringify(["d6ecdaab-53a5-4b32-a937-57d3586d1730", { 
+          userId: this.userId, 
+          action: 'complete_daily_quest',
+          timestamp: new Date().toISOString() 
+        }]),
+        { headers: this.getHeaders(), validateStatus: () => true }
+      );
+      
+      console.log(`📥 Klaim: ${response.status}`);
+      console.log(`Response:`, response.data);
+      
+      if (response.status === 200) {
+        const msg = response.data?.message || response.data?.ok || 'Completed';
+        await this.pencatat.kirimLog('sukses', 'Task', `Claimed ✅ - ${msg}`);
+        return { sukses: true, msg };
+      } else {
+        await this.pencatat.kirimLog('peringatan', 'Task', `Status ${response.status}`);
+        return { sukses: false };
+      }
+    } catch (error) {
+      await this.pencatat.kirimLog('error', 'Task', error.message);
+      return { sukses: false };
+    }
+  }
+
+  async klaimRewards() {
+    await this.pencatat.kirimLog('info', 'Rewards', 'Claiming...');
+    await new Promise(r => setTimeout(r, 1500));
+    
+    try {
+      const response = await axios.post(`${this.konfig.baseUrl}/`, 
+        JSON.stringify(["d6ecdaab-53a5-4b32-a937-57d3586d1730", { 
+          userId: this.userId, 
+          action: 'claim_pending_rewards'
+        }]),
+        { headers: this.getHeaders(), validateStatus: () => true }
+      );
+      
+      console.log(`📥 Rewards: ${response.status}`);
+      
+      if (response.status === 200) {
+        await this.pencatat.kirimLog('sukses', 'Rewards', 'Claimed ✅');
+        return { sukses: true };
+      } else {
+        return { sukses: false };
+      }
+    } catch (error) {
+      await this.pencatat.kirimLog('error', 'Rewards', error.message);
+      return { sukses: false };
+    }
+  }
+}
+
+class Manajer {
+  async initKlien() {
+    this.klien = new KlientCanopy(KONFIGURASI);
+    const sessionValid = await this.klien.cekSession();
+    if (!sessionValid) throw new Error('Session token invalid or expired');
+  }
+
+  async jalankan() {
+    const mulai = new Date();
+    await this.klien.pencatat.kirimLog('info', '🚀 START', 'Auto claim tasks...');
+    
+    const hasil = { task: false, rewards: false, waktu: 0 };
+
+    try {
+      await this.klien.dapatkanProfilUser();
+      
+      const taskResult = await this.klien.klaimTask();
+      hasil.task = taskResult.sukses;
+      
+      const rewardResult = await this.klien.klaimRewards();
+      hasil.rewards = rewardResult.sukses;
+      
+      hasil.waktu = (new Date() - mulai) / 1000;
+      await this.kirimLaporan(hasil);
+    } catch (error) {
+      await this.klien.pencatat.kirimLog('error', '❌ ERROR', error.message);
+    }
+    return hasil;
+  }
+
+  async kirimLaporan(hasil) {
+    const embed = {
+      color: (hasil.task || hasil.rewards) ? 0x00FF00 : 0xFFA500,
+      title: (hasil.task && hasil.rewards) ? '🎉 SUKSES' : '⚠️ SELESAI',
+      description: `Task: ${hasil.task ? '✅' : '❌'} | Rewards: ${hasil.rewards ? '✅' : '❌'} | ⏱️ ${hasil.waktu.toFixed(2)}s`,
+      footer: { text: 'Canopy Bot Auto Claim' }
+    };
+    if (this.klien.pencatat.active) {
+      try {
+        await this.klien.pencatat.webhook.send({ embeds: [embed] });
+      } catch (e) {}
+    }
+  }
+
+  simpanRiwayat(hasil) {
+    fs.writeFile(`riwayat_${new Date().toISOString().split('T')[0]}.json`, JSON.stringify({ tanggal: new Date().toISOString(), hasil }, null, 2)).catch(() => {});
+  }
+}
+
+async function jalankan() {
+  console.log('\n🚀 Canopy Auto Claim Bot\n');
+  const manajer = new Manajer();
+  await manajer.initKlien();
+  const hasil = await manajer.jalankan();
+  console.log(`\n📊 Task: ${hasil.task ? '✅' : '❌'} | Rewards: ${hasil.rewards ? '✅' : '❌'} | ${hasil.waktu.toFixed(2)}s\n`);
+  manajer.simpanRiwayat(hasil);
+}
+
+async function startScheduler() {
+  console.log(`⏰ Schedule: ${KONFIGURASI.jadwalWaktu} (${KONFIGURASI.zonaWaktu})`);
+  console.log('✅ Bot ready\n');
+  await jalankan();
+  schedule.scheduleJob(KONFIGURASI.jadwalWaktu, async () => {
+    console.log(`\n⏰ ${new Date().toLocaleString('id-ID')} - Running...`);
+    await jalankan();
+  });
+}
+
+startScheduler().catch(error => {
+  console.error('❌ Fatal:', error.message);
+  process.exit(1);
+});

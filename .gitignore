@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.local
+.env.*.local
+*.log
+riwayat_canopy_*.json
+.DS_Store
+.cache/
+dist/
+build/
+attached_assets/
+replit.md
+.replit
