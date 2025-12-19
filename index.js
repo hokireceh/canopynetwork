@@ -138,9 +138,15 @@ class KlientCanopy {
       console.log(`Response:`, response.data);
       
       if (response.status === 200) {
-        const msg = response.data?.message || response.data?.ok || 'Completed';
-        await this.pencatat.kirimLog('sukses', 'Task', `Claimed ✅ - ${msg}`);
-        return { sukses: true, msg };
+        const isSuccess = response.data?.ok === true || response.data?.message?.includes('added to queue');
+        if (isSuccess) {
+          const msg = response.data?.message || 'Daily task completed';
+          await this.pencatat.kirimLog('sukses', 'Daily Check In ✅', msg);
+          return { sukses: true, msg };
+        } else {
+          await this.pencatat.kirimLog('peringatan', 'Task', 'Response 200 tapi tidak ada konfirmasi');
+          return { sukses: false };
+        }
       } else {
         await this.pencatat.kirimLog('peringatan', 'Task', `Status ${response.status}`);
         return { sukses: false };
@@ -165,10 +171,18 @@ class KlientCanopy {
       );
       
       console.log(`📥 Rewards: ${response.status}`);
+      console.log(`Response:`, response.data);
       
       if (response.status === 200) {
-        await this.pencatat.kirimLog('sukses', 'Rewards', 'Claimed ✅');
-        return { sukses: true };
+        const isSuccess = response.data?.ok === true || response.data?.message?.includes('added to queue');
+        if (isSuccess) {
+          const msg = response.data?.message || 'Rewards claimed';
+          await this.pencatat.kirimLog('sukses', 'Rewards Claimed 💰', msg);
+          return { sukses: true };
+        } else {
+          await this.pencatat.kirimLog('peringatan', 'Rewards', 'Response 200 tapi tidak ada konfirmasi');
+          return { sukses: false };
+        }
       } else {
         return { sukses: false };
       }

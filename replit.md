@@ -1,35 +1,45 @@
 # Canopy Auto Claim Bot
 
 ## Overview
-This is a Node.js bot that automatically claims daily rewards from Canopy Network. It runs on a schedule (cron job) and sends notifications to Discord via webhook.
+Automated Node.js bot that claims daily rewards from Canopy Network rewards platform. Runs on a configurable schedule and sends Discord notifications for each claim attempt.
 
 ## Project Structure
-- `index.js` - Main bot logic containing the claim functionality and scheduler
-- `package.json` - Node.js dependencies and scripts
+- `index.js` - Main bot with API client, Discord logger, and scheduler
+- `package.json` - Dependencies and scripts
 
 ## Dependencies
-- axios - HTTP client for API requests
-- discord.js - Discord webhook integration
-- node-schedule - Cron-style job scheduling
-- dotenv - Environment variable management
-- ethers - Ethereum utilities
-- siwe - Sign-In with Ethereum
+- **axios** - HTTP client for API requests
+- **discord.js** - Discord webhook for notifications
+- **node-schedule** - Cron job scheduling
+- **dotenv** - Environment variable loading
+- **ethers** - Ethereum utilities
+- **siwe** - Sign-In with Ethereum support
 
-## Required Environment Variables (Secrets)
-The bot requires the following secrets to be set:
+## Configuration
+Set these environment variables (secrets) in your Replit project:
+
+**Required:**
 - `USER_ID` - Your Canopy Network user ID
-- `SESSION_TOKEN` - Your session authentication token
-- `DISCORD_WEBHOOK_URL` - Discord webhook URL for notifications
+- `SESSION_TOKEN` - Session authentication token from Canopy Network
+- `DISCORD_WEBHOOK_URL` - Discord webhook URL for status notifications
 
-Optional:
-- `JADWAL_WAKTU` - Cron schedule (default: `0 0 * * *` = midnight daily)
-- `ZONA_WAKTU` - Timezone (default: `Asia/Jakarta`)
+**Optional:**
+- `JADWAL_WAKTU` - Cron schedule expression (default: `0 0 * * *` = daily at midnight)
+- `ZONA_WAKTU` - Timezone name (default: `Asia/Jakarta`)
 
-## How It Works
-1. Bot validates the session token on startup
-2. Runs initial claim immediately
-3. Schedules recurring claims based on cron expression
-4. Sends status notifications to Discord webhook
+## Workflow & Execution
+- Bot runs automatically via configured Node.js workflow
+- Validates session on startup
+- Runs claim cycle once immediately
+- Schedules recurring claims per cron expression
+- Sends success/failure notifications to Discord
 
-## Running
-The bot runs automatically via the configured workflow.
+## Response Handling
+Bot detects successful claims when API returns:
+- Status 200 OK
+- `ok: true` field OR message containing "added to queue"
+
+Discord notifications show:
+- ✅ Daily Check In - with completion message
+- 💰 Rewards Claimed - with confirmation message
+- ⚠️ Warnings - for partial failures or API issues
