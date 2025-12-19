@@ -2,11 +2,13 @@ const axios = require('axios');
 const { Webhook } = require('discord.js');
 const schedule = require('node-schedule');
 const fs = require('fs').promises;
+const { ethers } = require('ethers');
 require('dotenv').config();
 
 const KONFIGURASI = {
   userId: process.env.USER_ID,
   sessionToken: process.env.SESSION_TOKEN,
+  privateKey: process.env.PRIVATE_KEY,
   discordWebhookUrl: process.env.DISCORD_WEBHOOK_URL,
   baseUrl: 'https://rewards.canopynetwork.org',
   jadwalWaktu: process.env.JADWAL_WAKTU || '0 0 * * *',
@@ -20,6 +22,11 @@ function validateConfig() {
     console.error(`❌ Missing: ${missing.join(', ')}`);
     console.error('📋 Diperlukan: USER_ID, SESSION_TOKEN, DISCORD_WEBHOOK_URL');
     process.exit(1);
+  }
+  if (process.env.PRIVATE_KEY) {
+    console.log('✅ PRIVATE_KEY found - auto-refresh enabled');
+  } else {
+    console.warn('⚠️ PRIVATE_KEY not found - auto-refresh disabled');
   }
 }
 validateConfig();
@@ -63,6 +70,7 @@ class KlientCanopy {
     this.konfig = konfig;
     this.pencatat = new PencatatDiscord(konfig.discordWebhookUrl);
     this.userId = konfig.userId;
+    this.currentSessionToken = konfig.sessionToken;
   }
 
   getHeaders() {
@@ -72,8 +80,46 @@ class KlientCanopy {
       'User-Agent': 'Mozilla/5.0',
       'Origin': this.konfig.baseUrl,
       'Referer': `${this.konfig.baseUrl}/`,
-      'Cookie': `__Secure-authjs.session-token=${this.konfig.sessionToken}`
+      'Cookie': `__Secure-authjs.session-token=${this.currentSessionToken}`
     };
+  }
+
+  async refreshSession() {
+    if (!this.konfig.privateKey) {
+      console.log('⚠️ PRIVATE_KEY not available - cannot refresh');
+      return false;
+    }
+
+    try {
+      console.log('🔄 Attempting to refresh session...');
+      const wallet = new ethers.Wallet(this.konfig.privateKey);
+      const message = `Sign to refresh session at ${new Date().toISOString()}`;
+      const signature = await wallet.signMessage(message);
+      
+      const response = await axios.post(
+        `${this.konfig.baseUrl}/api/auth/refresh`,
+        {
+          signature,
+          message,
+          walletAddress: wallet.address
+        },
+        { validateStatus: () => true }
+      );
+
+      if (response.status === 200 && response.data?.token) {
+        this.currentSessionToken = response.data.token;
+        console.log('✅ Session refreshed successfully');
+        await this.pencatat.kirimLog('sukses', 'Session', 'Refreshed dengan PRIVATE_KEY');
+        return true;
+      } else {
+        console.log('❌ Session refresh failed');
+        return false;
+      }
+    } catch (error) {
+      console.log(`❌ Refresh error: ${error.message}`);
+      await this.pencatat.kirimLog('peringatan', 'Refresh', error.message);
+      return false;
+    }
   }
 
   async cekSession() {
@@ -82,7 +128,7 @@ class KlientCanopy {
       const response = await axios.get(`${this.konfig.baseUrl}/api/auth/session`, {
         headers: {
           'Accept': 'application/json',
-          'Cookie': `__Secure-authjs.session-token=${this.konfig.sessionToken}`
+          'Cookie': `__Secure-authjs.session-token=${this.currentSessionToken}`
         },
         validateStatus: () => true
       });
@@ -91,9 +137,17 @@ class KlientCanopy {
         console.log(`✅ Session valid: ${response.data.user.id}`);
         await this.pencatat.kirimLog('sukses', 'Session', 'Valid');
         return true;
+      } else if (response.status === 401 || response.status === 403) {
+        console.log(`⚠️ Session expired (${response.status}) - attempting refresh...`);
+        const refreshSuccess = await this.refreshSession();
+        if (refreshSuccess) {
+          return await this.cekSession();
+        }
+        await this.pencatat.kirimLog('error', 'Session', 'Expired and refresh failed');
+        return false;
       } else {
         console.log(`❌ Session invalid: ${response.status}`);
-        await this.pencatat.kirimLog('error', 'Session', 'Invalid or expired');
+        await this.pencatat.kirimLog('error', 'Session', `Invalid (${response.status})`);
         return false;
       }
     } catch (error) {
@@ -147,6 +201,14 @@ class KlientCanopy {
           await this.pencatat.kirimLog('peringatan', 'Task', 'Response 200 tapi tidak ada konfirmasi');
           return { sukses: false };
         }
+      } else if (response.status === 401 || response.status === 403) {
+        console.log(`⚠️ Session expired on claim - attempting refresh...`);
+        const refreshSuccess = await this.refreshSession();
+        if (refreshSuccess) {
+          return await this.klaimTask();
+        }
+        await this.pencatat.kirimLog('error', 'Task', 'Session expired dan refresh failed');
+        return { sukses: false };
       } else {
         await this.pencatat.kirimLog('peringatan', 'Task', `Status ${response.status}`);
         return { sukses: false };
@@ -183,6 +245,14 @@ class KlientCanopy {
           await this.pencatat.kirimLog('peringatan', 'Rewards', 'Response 200 tapi tidak ada konfirmasi');
           return { sukses: false };
         }
+      } else if (response.status === 401 || response.status === 403) {
+        console.log(`⚠️ Session expired on rewards claim - attempting refresh...`);
+        const refreshSuccess = await this.refreshSession();
+        if (refreshSuccess) {
+          return await this.klaimRewards();
+        }
+        await this.pencatat.kirimLog('error', 'Rewards', 'Session expired dan refresh failed');
+        return { sukses: false };
       } else {
         return { sukses: false };
       }

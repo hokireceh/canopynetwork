@@ -24,6 +24,7 @@ Set these environment variables (secrets) in your Replit project:
 - `DISCORD_WEBHOOK_URL` - Discord webhook URL for status notifications
 
 **Optional:**
+- `PRIVATE_KEY` - Wallet private key for auto-refresh when session expires
 - `JADWAL_WAKTU` - Cron schedule expression (default: `0 0 * * *` = daily at midnight)
 - `ZONA_WAKTU` - Timezone name (default: `Asia/Jakarta`)
 
@@ -34,6 +35,16 @@ Set these environment variables (secrets) in your Replit project:
 - Schedules recurring claims per cron expression
 - Sends success/failure notifications to Discord
 
+## Auto-Refresh Feature
+When `PRIVATE_KEY` is provided:
+- **Automatic refresh**: If session expires (401/403), bot uses PRIVATE_KEY to regenerate token
+- **Uses ethers.js**: Signs refresh message with wallet to get new session token
+- **Seamless retries**: Automatically retries claim after successful refresh
+- **Fallback**: If refresh fails, falls back to manual token update in .env
+
+Without PRIVATE_KEY:
+- Bot logs warning and requires manual token refresh
+
 ## Response Handling
 Bot detects successful claims when API returns:
 - Status 200 OK
@@ -42,4 +53,5 @@ Bot detects successful claims when API returns:
 Discord notifications show:
 - ✅ Daily Check In - with completion message
 - 💰 Rewards Claimed - with confirmation message
+- 🔄 Session Refreshed - when auto-refresh succeeds
 - ⚠️ Warnings - for partial failures or API issues
