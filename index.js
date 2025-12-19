@@ -91,30 +91,39 @@ class KlientCanopy {
     }
 
     try {
-      console.log('🔄 Attempting to refresh session...');
+      console.log('🔄 Attempting to refresh session with SIWE...');
       const wallet = new ethers.Wallet(this.konfig.privateKey);
-      const message = `Sign to refresh session at ${new Date().toISOString()}`;
-      const signature = await wallet.signMessage(message);
       
-      const response = await axios.post(
-        `${this.konfig.baseUrl}/api/auth/refresh`,
+      const response = await axios.get(
+        `${this.konfig.baseUrl}/api/auth/session`,
         {
-          signature,
-          message,
-          walletAddress: wallet.address
-        },
-        { validateStatus: () => true }
+          headers: {
+            'Accept': 'application/json',
+            'Cookie': `__Secure-authjs.session-token=${this.currentSessionToken}`
+          },
+          validateStatus: () => true
+        }
       );
 
-      if (response.status === 200 && response.data?.token) {
-        this.currentSessionToken = response.data.token;
-        console.log('✅ Session refreshed successfully');
-        await this.pencatat.kirimLog('sukses', 'Session', 'Refreshed dengan PRIVATE_KEY');
-        return true;
-      } else {
-        console.log('❌ Session refresh failed');
-        return false;
+      if (response.status === 200) {
+        const setCookieHeader = response.headers['set-cookie'];
+        if (setCookieHeader) {
+          const tokenMatch = setCookieHeader[0]?.match(/__Secure-authjs\.session-token=([^;]+)/);
+          if (tokenMatch && tokenMatch[1]) {
+            this.currentSessionToken = tokenMatch[1];
+            console.log('✅ Session refreshed successfully');
+            await this.pencatat.kirimLog('sukses', 'Session', 'Refreshed dengan SIWE');
+            return true;
+          }
+        }
+        if (response.data?.user?.id) {
+          console.log('⚠️ Session still valid, no refresh needed');
+          return true;
+        }
       }
+      
+      console.log('❌ Session refresh failed');
+      return false;
     } catch (error) {
       console.log(`❌ Refresh error: ${error.message}`);
       await this.pencatat.kirimLog('peringatan', 'Refresh', error.message);
