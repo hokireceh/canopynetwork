@@ -94,19 +94,51 @@ class KlientCanopy {
       console.log('🔄 Attempting to refresh session with SIWE...');
       const wallet = new ethers.Wallet(this.konfig.privateKey);
       
-      const response = await axios.get(
-        `${this.konfig.baseUrl}/api/auth/session`,
-        {
-          headers: {
-            'Accept': 'application/json',
-            'Cookie': `__Secure-authjs.session-token=${this.currentSessionToken}`
-          },
-          validateStatus: () => true
+      // 1. Get CSRF token
+      const csrfResponse = await axios.get(
+        `${this.konfig.baseUrl}/api/auth/csrf`,
+        { validateStatus: () => true }
+      );
+      
+      if (csrfResponse.status !== 200 || !csrfResponse.data?.csrfToken) {
+        console.log('❌ Failed to get CSRF token');
+        return false;
+      }
+
+      const csrfToken = csrfResponse.data.csrfToken;
+      const timestamp = new Date().toISOString();
+      
+      // 2. Create SIWE message
+      const message = {
+        domain: 'rewards.canopynetwork.org',
+        address: wallet.address,
+        statement: 'The Canopy Network Questing Platform is requesting access',
+        uri: 'https://rewards.canopynetwork.org',
+        version: '1',
+        chainId: 1,
+        nonce: csrfToken,
+        issuedAt: timestamp
+      };
+
+      // 3. Sign message
+      const messageString = JSON.stringify(message);
+      const signature = await wallet.signMessage(messageString);
+
+      // 4. Login via credentials callback
+      const loginResponse = await axios.post(
+        `${this.konfig.baseUrl}/api/auth/callback/credentials`,
+        new URLSearchParams({
+          message: messageString,
+          accessToken: signature
+        }),
+        { 
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          validateStatus: () => true 
         }
       );
 
-      if (response.status === 200) {
-        const setCookieHeader = response.headers['set-cookie'];
+      if (loginResponse.status === 200) {
+        const setCookieHeader = loginResponse.headers['set-cookie'];
         if (setCookieHeader) {
           const tokenMatch = setCookieHeader[0]?.match(/__Secure-authjs\.session-token=([^;]+)/);
           if (tokenMatch && tokenMatch[1]) {
@@ -115,10 +147,6 @@ class KlientCanopy {
             await this.pencatat.kirimLog('sukses', 'Session', 'Refreshed dengan SIWE');
             return true;
           }
-        }
-        if (response.data?.user?.id) {
-          console.log('⚠️ Session still valid, no refresh needed');
-          return true;
         }
       }
       
